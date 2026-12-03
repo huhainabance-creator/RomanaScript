@@ -19,7 +19,6 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
-local StarterGui = game:GetService("StarterGui")
 
 local player = Players.LocalPlayer
 while not player do
@@ -188,7 +187,6 @@ local noclipConnection
 local antiAfkConnection
 local JP_Value = 50
 local showNotification = nil
-local isBusy = false
 
 -- Стан готовності систем
 local TeleportService = game:GetService("TeleportService")
@@ -238,52 +236,24 @@ end
 local SafeZone = Vector3.new(-212.241150, -33.486183, -283.842651)
 
 local function forceUnequipAllTools()
-    -- Використовуємо ТІЛЬКИ штатний Humanoid:UnequipTools() (як у Methion 1.txt),
-    -- щоб не ламати події інвентаря YBA ручним перенесенням Tool.Parent = Backpack
     pcall(function()
-        local _, _, hum = getCharacter()
+        local char, _, hum = getCharacter()
         if hum then
             pcall(function() hum:UnequipTools() end)
         end
-    end)
-end
-
-local function restoreBackpackUI(verbose)
-    pcall(function()
-        StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
-    end)
-    pcall(function()
-        local pg = player:FindFirstChild("PlayerGui")
-        if not pg then return end
-        for _, gui in ipairs(pg:GetChildren()) do
-            if gui:IsA("ScreenGui") then
-                local low = (gui.Name or ""):lower()
-                if low == "hud" or low:find("backpack") or low:find("inventory") or low:find("hotbar") then
-                    if not gui.Enabled then
-                        gui.Enabled = true
-                    end
+        local bp = player:FindFirstChild("Backpack")
+        if char and bp then
+            for _, child in ipairs(char:GetChildren()) do
+                if child:IsA("Tool") then
+                    pcall(function() child.Parent = bp end)
                 end
             end
         end
     end)
-    if verbose then
-        pcall(function()
-            local bpEnabled = StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
-            local bp = player:FindFirstChild("Backpack")
-            local toolCount = 0
-            if bp then
-                for _, c in ipairs(bp:GetChildren()) do
-                    if c:IsA("Tool") then toolCount = toolCount + 1 end
-                end
-            end
-            print(string.format("[UA Killer Hub | Backpack Fix] CoreGui.Backpack=%s | Tools in Backpack=%d", tostring(bpEnabled), toolCount))
-        end)
-    end
 end
 
--- Початкове очищення руки від предметів та гарантоване ввімкнення інвентаря
+-- Початкове очищення руки від предметів, щоб не з'являлася кнопка DROP
 pcall(forceUnequipAllTools)
-pcall(restoreBackpackUI, false)
 
 -- =======================================================
 -- СИСТЕМА ОПТИМІЗАЦІЇ ГРАФІКИ ТА FPS (LOW GFX)
@@ -1084,7 +1054,6 @@ function FarmVisual.showSafeZoneDecoy()
 
     for _, descendant in ipairs(decoy:GetDescendants()) do
         if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript")
-            or descendant:IsA("Tool")
             or descendant:IsA("Trail") or descendant:IsA("Beam") or descendant:IsA("ParticleEmitter")
             or descendant:IsA("Fire") or descendant:IsA("Smoke") or descendant:IsA("Sparkles") then
             pcall(function() descendant:Destroy() end)
@@ -1422,12 +1391,6 @@ local function startFarmThread()
         while _G.ItemFarm and farmThreadActive and (farmSessionId == currentSession) and not isShutdown do
             tryRespawn()
             if isShutdown then break end
-            -- Коротка пауза фарму лише на ~1с під час продажу одного предмета (БЕЗ зайвого телепорту в SafeZone, щоб не було кіків!)
-            if isBusy then
-                setFarmStatus("Продаж 1 предмета...")
-                task.wait(0.2)
-                continue
-            end
             local _, hrp = getCharacter()
             if not hrp then
                 setFarmStatus("Очікування персонажа...")
@@ -1514,6 +1477,8 @@ local EventCandies = {
     ["Blue Candy"]  = true, ["Red Candy"]    = true,
 }
 
+local isBusy = false
+
 local function getMerchant()
     local d = ReplicatedStorage:FindFirstChild("Dialogue")
     return d and d:FindFirstChild("Merchant")
@@ -1557,64 +1522,6 @@ local function isItemSold(item)
     return true
 end
 
--- =======================================================
--- ПОКРАЩЕНИЙ НАШ АВТОПРОДАЖ (1 ПРЕДМЕТ РАЗ НА 10 СЕКУНД, БЕЗ ЗАСТРЯГАНЬ І БЕЗ ЗНИКНЕННЯ ІНВЕНТАРЯ)
--- =======================================================
-local function clickDialogueButton(button)
-    if not button or not button.Parent then return false end
-    local fired = false
-    if type(getconnections) == "function" then
-        local ok, connections = pcall(function()
-            return getconnections(button.MouseButton1Click)
-        end)
-        if ok and connections then
-            for _, connection in pairs(connections) do
-                local success = pcall(function() connection:Fire() end)
-                if success then fired = true end
-            end
-        end
-    end
-    if not fired and type(firesignal) == "function" then
-        local ok = pcall(function()
-            firesignal(button.MouseButton1Click)
-            firesignal(button.Activated)
-        end)
-        fired = ok
-    end
-    if not fired then
-        local ok = pcall(function() button:Activate() end)
-        fired = ok
-    end
-    return fired
-end
-
-local function isDialogueActive(gui)
-    if not gui or not gui.Parent then return false end
-    if gui:IsA("ScreenGui") and not gui.Enabled then return false end
-    if gui:IsA("GuiObject") and not gui.Visible then return false end
-    local frame = gui:FindFirstChild("Frame")
-    if frame and frame:IsA("GuiObject") and not frame.Visible then return false end
-    return true
-end
-
-local function getActiveDialogueGui()
-    local gui = getDialogueGui()
-    return isDialogueActive(gui) and gui or nil
-end
-
-local function isMerchantDialogue(gui)
-    if not gui or not gui.Parent then return false end
-    for _, desc in ipairs(gui:GetDescendants()) do
-        if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-            local txt = (desc.Text or ""):lower()
-            if txt:find("merchant") or txt:find("sell") or txt:find("offer") or txt:find("gold") or txt:find("nevermind") then
-                return true
-            end
-        end
-    end
-    return false
-end
-
 local function autoClickDialogueButtons()
     local gui = getDialogueGui()
     if not gui or isShutdown then return end
@@ -1626,12 +1533,8 @@ local function autoClickDialogueButtons()
             local lower = txt:lower()
             if lower:find("sell this") or lower:find("i'd like to sell") or lower:find("deal") or lower:find("all") then
                 pcall(function()
-                    if firesignal then
-                        firesignal(btn.MouseButton1Click)
-                        firesignal(btn.Activated)
-                    else
-                        clickDialogueButton(btn)
-                    end
+                    if firesignal then firesignal(btn.MouseButton1Click) firesignal(btn.Activated)
+                    else btn.Activated:Fire() end
                 end)
             end
         end
@@ -1657,21 +1560,17 @@ local function closeMerchantDialogue()
                     local childText = btn:FindFirstChildOfClass("TextLabel")
                     if childText and childText.Text ~= "" then txt = childText.Text end
                     local lower = txt:lower()
-                    if lower:find("nevermind") or lower:find("nothing") or lower:find("bye") or lower:find("leave") or lower == "no" or lower:find("exit") or lower:find("close") or lower:find("goodbye") then
-                        if firesignal then
-                            firesignal(btn.MouseButton1Click)
-                            firesignal(btn.Activated)
-                        else
-                            clickDialogueButton(btn)
-                        end
+                    if lower:find("nevermind") or lower:find("nothing") or lower:find("bye") or lower:find("leave") or lower:find("no") or lower:find("exit") or lower:find("close") or lower:find("goodbye") then
+                        if firesignal then firesignal(btn.MouseButton1Click) firesignal(btn.Activated)
+                        else btn.Activated:Fire() end
                     end
                 end
             end
         end)
         task.wait(0.12)
+        if gui:IsA("ScreenGui") and gui.Enabled then pcall(function() gui.Enabled = false end) end
     end
     forceUnequipAllTools()
-    restoreBackpackUI(false)
 end
 
 local function sellSingleItem(item)
@@ -1682,42 +1581,32 @@ local function sellSingleItem(item)
     local merchant = getMerchant()
     if not hum or not remote or not merchant then return false, "MissingCharacterOrNPC" end
 
-    -- 1. Беремо предмет у руку і чекаємо підтвердження (НЕ знімаємо предмет під час діалогу!)
-    if item.Parent ~= char then
-        pcall(function() hum:EquipTool(item) end)
-        local equipTimeout = tick() + 1.0
-        while tick() < equipTimeout and item.Parent ~= char and not isShutdown do
-            task.wait(0.04)
-        end
-    end
-    if isItemSold(item) then return true, "AlreadySold" end
+    hum:EquipTool(item)
+    local equipTimeout = tick() + 0.8
+    while tick() < equipTimeout and item.Parent ~= char and not isShutdown do task.wait(0.04) end
     if item.Parent ~= char or isShutdown then return false, "EquipTimeoutOrShutdown" end
 
-    task.wait(0.15)
+    task.wait(0.12)
     if isShutdown then return false, "Shutdown" end
-    pcall(function() remote:FireServer("PromptTriggered", merchant) end)
-    task.wait(0.15)
+    remote:FireServer("PromptTriggered", merchant)
+    task.wait(0.12)
     autoClickDialogueButtons()
 
     if isShutdown then return false, "Shutdown" end
-    pcall(function() remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue1", NPC = "Merchant" }) end)
-    task.wait(0.15)
+    remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue1", NPC = "Merchant" })
+    task.wait(0.12)
     autoClickDialogueButtons()
 
     if isShutdown then return false, "Shutdown" end
-    pcall(function() remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" }) end)
-    task.wait(0.15)
+    remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" })
+    task.wait(0.12)
     autoClickDialogueButtons()
 
-    -- 2. Чекаємо до 3.5с, тримаючи предмет у руці поки Merchant не завершить продаж
-    local sellTimeout = tick() + 3.5
+    local sellTimeout = tick() + 1.2
     while tick() < sellTimeout and not isShutdown do
         if isItemSold(item) then break end
-        if item.Parent ~= char then
-            pcall(function() hum:EquipTool(item) end)
-        end
         autoClickDialogueButtons()
-        task.wait(0.1)
+        task.wait(0.08)
     end
 
     pcall(function()
@@ -1726,11 +1615,14 @@ local function sellSingleItem(item)
         remote:FireServer("EndDialogue", { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
         remote:FireServer("DialogueEnd",  { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
     end)
-    task.wait(0.15)
+    task.wait(0.1)
 
-    local sold = isItemSold(item)
-    restoreBackpackUI(false)
-    return sold, sold and "Success" or "ItemStillExists"
+    if hum then
+        pcall(function() hum:UnequipTools() end)
+    end
+    forceUnequipAllTools()
+
+    return isItemSold(item), isItemSold(item) and "Success" or "ItemStillExists"
 end
 
 local function sellSingleItemWithRetries(item, maxRetries)
@@ -1743,10 +1635,8 @@ local function sellSingleItemWithRetries(item, maxRetries)
         local ok, errStage = sellSingleItem(item)
         if ok then return true, "Success" end
         lastError = errStage
-        task.wait(0.5)
+        task.wait(1.0)
     end
-    -- Знімаємо предмет з руки лише якщо всі спроби вичерпано
-    forceUnequipAllTools()
     return false, lastError
 end
 
@@ -1885,13 +1775,12 @@ local function setAutoBuyLucky1MState(enabled)
 end
 
 -- =======================================================
--- СИСТЕМА ФІКСОВАНОГО ЗНІМКА (100с SNAPSHOT) + КД 5с МІЖ КОЖНИМ ПРЕДМЕТОМ
+-- СИСТЕМА ФІКСОВАНОГО ЗНІМКА (SNAPSHOT) ТА ЦИКЛУ ПРОДАЖУ
 -- =======================================================
 local autoSellToggle       = nil
 local autoSellThreadActive = false
 local autoSellSessionId    = 0
 local FARM_CYCLE_DURATION  = 100 -- 100 секунд фарму перед кожним продажем
-local SELL_ITEM_COOLDOWN   = 5   -- КД 5 секунд між продажем кожного предмета
 
 local function getSellableSnapshot()
     local snapshot = {}
@@ -1919,10 +1808,9 @@ local function startAutoSellThread()
     local currentSession = autoSellSessionId
 
     task.spawn(function()
-        print(string.format("[UA Killer Hub | AutoSell] Потік запущено: фарм %d с -> продаж із КД %d с між предметами.", FARM_CYCLE_DURATION, SELL_ITEM_COOLDOWN))
+        print(string.format("[UA Killer Hub | AutoSell] Потік запущено. Фарм триває %d с перед першим продажем...", FARM_CYCLE_DURATION))
 
         while _G.AutoSell and autoSellThreadActive and (autoSellSessionId == currentSession) and not isShutdown do
-            -- 1. 100-секундний цикл фарму перед продажем
             local elapsed = 0
             while elapsed < FARM_CYCLE_DURATION and _G.AutoSell and (autoSellSessionId == currentSession) and not isShutdown do
                 task.wait(1)
@@ -1934,22 +1822,22 @@ local function startAutoSellThread()
             while isBusy and _G.AutoSell and (autoSellSessionId == currentSession) and not isShutdown do
                 task.wait(0.2)
             end
+
             if not _G.AutoSell or (autoSellSessionId ~= currentSession) or isShutdown then break end
+
+            isBusy = true
 
             local snapshot = getSellableSnapshot()
 
             if #snapshot > 0 and not isShutdown then
-                print(string.format("[UA Killer Hub | AutoSell] Створено snapshot: %d предметів. Продаж з КД %d с між предметами...", #snapshot, SELL_ITEM_COOLDOWN))
-                for idx, item in ipairs(snapshot) do
+                print(string.format("[UA Killer Hub | AutoSell] Створено snapshot: %d предметів. Початок продажу (Farm працює паралельно)...", #snapshot))
+                task.wait(1.0)
+                for _, item in ipairs(snapshot) do
                     if not _G.AutoSell or (autoSellSessionId ~= currentSession) or isShutdown then break end
                     if not isItemSold(item) and not DontSell[item.Name] then
-                        isBusy = true
-                        pcall(function()
-                            sellSingleItemWithRetries(item, 3)
-                        end)
-
+                        sellSingleItemWithRetries(item, 3)
                         -- Якщо увімкнено купівлю при 1M і баланс досяг ліміту — купуємо Lucky Arrow одразу
-                        if not isShutdown and _G.AutoBuyLucky1M and getPlayerMoney() >= 1000000 then
+                        if _G.AutoBuyLucky1M and getPlayerMoney() >= 1000000 then
                             print("[UA Killer Hub | AutoSell] Досягнуто ліміт 1M під час продажу. Купівля Lucky Arrow...")
                             buyLuckyArrow()
                             pcall(function()
@@ -1957,20 +1845,13 @@ local function startAutoSellThread()
                                     showNotification("Магазин", "Ліміт 1M під час продажу -> Куплено Lucky Arrow!", 3)
                                 end
                             end)
-                            task.wait(1.0)
+                            task.wait(1.5)
                         end
-
-                        -- Відпускаємо isBusy на час 5-секундного КД, щоб фарм спокійно працював без простою і без кіків
-                        isBusy = false
-
-                        -- КД 5 секунд між продажем кожного предмета (крім останнього в snapshot)
-                        if idx < #snapshot then
-                            local waited = 0
-                            while waited < SELL_ITEM_COOLDOWN and _G.AutoSell and (autoSellSessionId == currentSession) and not isShutdown do
-                                task.wait(0.5)
-                                waited = waited + 0.5
-                            end
-                        end
+                        local cdWaited = 0
+                        while cdWaited < 5.0 and _G.AutoSell and (autoSellSessionId == currentSession) and not isShutdown do
+                            task.wait(0.5)
+                            cdWaited = cdWaited + 0.5
+                        end -- КД в 5 секунд між кожним предметом
                     end
                 end
                 if not isShutdown then
@@ -1987,7 +1868,7 @@ local function startAutoSellThread()
             isBusy = false
 
             if _G.AutoSell and (autoSellSessionId == currentSession) and not isShutdown then
-                print(string.format("[UA Killer Hub | AutoSell] Запуск наступного %d-секундного циклу фарму.", FARM_CYCLE_DURATION))
+                print(string.format("[UA Killer Hub | AutoSell] Запуск наступного 100-секундного циклу фарму.", FARM_CYCLE_DURATION))
             end
         end
 
@@ -2261,71 +2142,7 @@ trackConnection(player.CharacterAdded:Connect(function(newChar)
     task.wait(0.5)
     if isShutdown then return end
     applyJumpPower()
-    restoreBackpackUI(false)
 end))
-
--- =======================================================
--- АВТОМАТИЧНИЙ СТОРОЖ ІНВЕНТАРЯ (BACKPACK WATCHDOG)
--- М'яко відновлює інвентар і закриває завислий діалог Merchant без Destroy()
--- =======================================================
-local function reloadCharacterForFix()
-    pcall(function()
-        if FarmVisual.Decoy then
-            FarmVisual.cleanup()
-        end
-        closeMerchantDialogue()
-        local char, _, hum = getCharacter()
-        if hum then
-            hum.Health = 0
-        end
-        task.delay(0.6, function()
-            pcall(function()
-                local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
-                local loadChar = remotesFolder and remotesFolder:FindFirstChild("LoadCharacter")
-                if loadChar then loadChar:FireServer() end
-            end)
-        end)
-    end)
-end
-
-task.spawn(function()
-    local merchantStuckSince = 0
-    while not isShutdown do
-        task.wait(1.5)
-        if isShutdown then break end
-        if not isBusy then
-            pcall(function()
-                local dgui = getActiveDialogueGui()
-                if dgui then
-                    if isMerchantDialogue(dgui) then
-                        -- Продаж не йде (not isBusy), але діалог Мерчанта завис на екрані > 5с
-                        if merchantStuckSince == 0 then
-                            merchantStuckSince = tick()
-                        elseif tick() - merchantStuckSince >= 5.0 then
-                            closeMerchantDialogue()
-                            merchantStuckSince = 0
-                        end
-                    else
-                        merchantStuckSince = 0
-                    end
-                else
-                    merchantStuckSince = 0
-                    -- Діалогу немає -> інвентар та HUD мають бути увімкнені
-                    local bpEnabled = true
-                    local okCheck, res = pcall(function()
-                        return StarterGui:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack)
-                    end)
-                    if okCheck then bpEnabled = res end
-                    if not bpEnabled then
-                        restoreBackpackUI(false)
-                    end
-                end
-            end)
-        else
-            merchantStuckSince = 0
-        end
-    end
-end)
 
 task.spawn(function()
     while not isShutdown do
@@ -2523,7 +2340,6 @@ local function shutdownScript()
     pcall(clearESP)
     pcall(closeMerchantDialogue)
     pcall(forceUnequipAllTools)
-    pcall(restoreBackpackUI, false)
     if FarmVisual.Decoy then
         pcall(FarmVisual.cleanup)
     end
@@ -3267,17 +3083,6 @@ end)
 createButton(miscPage, "Інше", "Очистити чорний список предметів", function()
     table.clear(bannedCoordinates)
     showNotification("UA Killer Hub", "Чорний список координат очищено", 3)
-end)
-
-createButton(miscPage, "Інше", "Відновити інвентар (Fix Backpack)", function()
-    closeMerchantDialogue()
-    restoreBackpackUI(true)
-    showNotification("Інвентар", "Інвентар та HUD відновлено! Якщо не допомогло — натисніть респавн нижче.", 4)
-end)
-
-createButton(miscPage, "Інше", "Перезавантажити персонажа (Скинути баг UI)", function()
-    showNotification("Інвентар", "Перезавантаження персонажа для скидання багу інвентаря...", 3)
-    reloadCharacterForFix()
 end)
 
 print("[UA Killer Hub | GUI] Усі елементи інтерфейсу створено.")
