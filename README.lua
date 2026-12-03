@@ -1616,7 +1616,7 @@ local function isMerchantDialogue(gui)
 end
 
 local function autoClickDialogueButtons()
-    local gui = getActiveDialogueGui()
+    local gui = getDialogueGui()
     if not gui or isShutdown then return end
     for _, btn in ipairs(gui:GetDescendants()) do
         if (btn:IsA("TextButton") or btn:IsA("ImageButton")) and isGuiElementVisible(btn) then
@@ -1624,9 +1624,15 @@ local function autoClickDialogueButtons()
             local childText = btn:FindFirstChildOfClass("TextLabel")
             if childText and childText.Text ~= "" then txt = childText.Text end
             local lower = txt:lower()
-            if lower:find("sell this") or lower:find("i'd like to sell") or lower:find("deal") or lower:find("sure") or lower:find("yes") then
-                clickDialogueButton(btn)
-                return
+            if lower:find("sell this") or lower:find("i'd like to sell") or lower:find("deal") or lower:find("all") then
+                pcall(function()
+                    if firesignal then
+                        firesignal(btn.MouseButton1Click)
+                        firesignal(btn.Activated)
+                    else
+                        clickDialogueButton(btn)
+                    end
+                end)
             end
         end
     end
@@ -1640,49 +1646,30 @@ local function closeMerchantDialogue()
             remote:FireServer("EndDialogue", { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
             remote:FireServer("DialogueEnd", { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
             remote:FireServer("EndDialogue", { Option = "Option2", Dialogue = "Dialogue1", NPC = "Merchant" })
-            remote:FireServer("EndDialogue", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" })
         end
     end)
-
-    -- Акуратно доклікуємо вихідні кнопки діалогу (БЕЗ Destroy() і БЕЗ gui.Enabled = false, щоб не зникав інвентар!)
-    local deadline = tick() + 1.5
-    while tick() < deadline and not isShutdown do
-        local gui = getActiveDialogueGui()
-        if not gui then break end
-        local clicked = false
-        for _, btn in ipairs(gui:GetDescendants()) do
-            if (btn:IsA("TextButton") or btn:IsA("ImageButton")) and isGuiElementVisible(btn) then
-                local txt = btn.Text or ""
-                local childText = btn:FindFirstChildOfClass("TextLabel")
-                if childText and childText.Text ~= "" then txt = childText.Text end
-                local lower = txt:lower()
-                local bName = (btn.Name or ""):lower()
-                if lower:find("nevermind") or lower:find("nothing") or lower:find("bye")
-                    or lower:find("leave") or lower:find("exit") or lower:find("close")
-                    or lower:find("goodbye") or lower == "no" or lower:find("skip")
-                    or lower:find("continue") or bName:find("skip") or bName:find("close") then
-                    if clickDialogueButton(btn) then
-                        clicked = true
-                        break
+    local gui = getDialogueGui()
+    if gui then
+        pcall(function()
+            for _, btn in ipairs(gui:GetDescendants()) do
+                if (btn:IsA("TextButton") or btn:IsA("ImageButton")) and isGuiElementVisible(btn) then
+                    local txt = btn.Text or ""
+                    local childText = btn:FindFirstChildOfClass("TextLabel")
+                    if childText and childText.Text ~= "" then txt = childText.Text end
+                    local lower = txt:lower()
+                    if lower:find("nevermind") or lower:find("nothing") or lower:find("bye") or lower:find("leave") or lower == "no" or lower:find("exit") or lower:find("close") or lower:find("goodbye") then
+                        if firesignal then
+                            firesignal(btn.MouseButton1Click)
+                            firesignal(btn.Activated)
+                        else
+                            clickDialogueButton(btn)
+                        end
                     end
                 end
             end
-        end
-        if not clicked then
-            -- Спробуємо стандартну кнопку виходу Option2, якщо немає текстових кнопок
-            local frame = gui:FindFirstChild("Frame")
-            local opts = frame and frame:FindFirstChild("Options")
-            local opt2 = opts and (opts:FindFirstChild("Option2") or opts:FindFirstChild("Option2", true))
-            if opt2 then
-                local optBtn = opt2:IsA("GuiButton") and opt2 or opt2:FindFirstChildWhichIsA("GuiButton", true)
-                if optBtn and isGuiElementVisible(optBtn) then
-                    clickDialogueButton(optBtn)
-                end
-            end
-        end
-        task.wait(0.15)
+        end)
+        task.wait(0.12)
     end
-
     forceUnequipAllTools()
     restoreBackpackUI(false)
 end
@@ -1695,68 +1682,46 @@ local function sellSingleItem(item)
     local merchant = getMerchant()
     if not hum or not remote or not merchant then return false, "MissingCharacterOrNPC" end
 
-    -- Якщо висить старий діалог — спочатку м'яко закриваємо його
-    if getActiveDialogueGui() then
-        closeMerchantDialogue()
-        task.wait(0.2)
-    end
+    hum:EquipTool(item)
+    local equipTimeout = tick() + 0.8
+    while tick() < equipTimeout and item.Parent ~= char and not isShutdown do task.wait(0.04) end
+    if item.Parent ~= char or isShutdown then return false, "EquipTimeoutOrShutdown" end
 
-    -- 1. Штатно беремо предмет у руку
-    pcall(function() hum:EquipTool(item) end)
-    local equipTimeout = tick() + 0.9
-    while tick() < equipTimeout and item.Parent ~= char and not isShutdown do
-        task.wait(0.05)
-    end
-    if isItemSold(item) then
-        forceUnequipAllTools()
-        restoreBackpackUI(false)
-        return true, "AlreadySold"
-    end
-    if item.Parent ~= char or isShutdown then
-        forceUnequipAllTools()
-        restoreBackpackUI(false)
-        return false, "EquipTimeoutOrShutdown"
-    end
-
-    -- 2. Наша швидка перевірена схема продажу (PromptTriggered + DialogueType + клік кнопок)
-    task.wait(0.15)
+    task.wait(0.12)
     if isShutdown then return false, "Shutdown" end
-    pcall(function() remote:FireServer("PromptTriggered", merchant) end)
-    task.wait(0.18)
+    remote:FireServer("PromptTriggered", merchant)
+    task.wait(0.12)
     autoClickDialogueButtons()
 
     if isShutdown then return false, "Shutdown" end
-    pcall(function() remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue1", NPC = "Merchant" }) end)
-    task.wait(0.18)
+    remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue1", NPC = "Merchant" })
+    task.wait(0.12)
     autoClickDialogueButtons()
 
     if isShutdown then return false, "Shutdown" end
-    pcall(function() remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" }) end)
-    task.wait(0.18)
+    remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" })
+    task.wait(0.12)
     autoClickDialogueButtons()
 
-    local sellTimeout = tick() + 1.5
+    local sellTimeout = tick() + 1.2
     while tick() < sellTimeout and not isShutdown do
         if isItemSold(item) then break end
         autoClickDialogueButtons()
-        task.wait(0.12)
+        task.wait(0.08)
     end
 
-    -- 3. Чисте завершення діалогу + розвантаження руки + відновлення інвентаря
     pcall(function()
         remote:FireServer("EndDialogue", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" })
         remote:FireServer("DialogueType", { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
         remote:FireServer("EndDialogue", { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
         remote:FireServer("DialogueEnd",  { Option = "Option1", Dialogue = "Dialogue3", NPC = "Merchant" })
     end)
-    task.wait(0.2)
+    task.wait(0.1)
 
-    if getActiveDialogueGui() then
-        closeMerchantDialogue()
-    else
-        forceUnequipAllTools()
-        restoreBackpackUI(false)
+    if hum then
+        pcall(function() hum:UnequipTools() end)
     end
+    restoreBackpackUI(false)
 
     return isItemSold(item), isItemSold(item) and "Success" or "ItemStillExists"
 end
@@ -1771,8 +1736,7 @@ local function sellSingleItemWithRetries(item, maxRetries)
         local ok, errStage = sellSingleItem(item)
         if ok then return true, "Success" end
         lastError = errStage
-        closeMerchantDialogue()
-        task.wait(1.2)
+        task.wait(0.35)
     end
     return false, lastError
 end
