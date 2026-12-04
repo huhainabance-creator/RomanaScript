@@ -1920,21 +1920,59 @@ end
 local function clickEventCandyOption()
     local gui = getDialogueGui()
     if not gui or isShutdown then return false end
+
+    local function fireBtn(btn)
+        local fired = false
+        if type(getconnections) == "function" then
+            local ok, conns = pcall(function() return getconnections(btn.MouseButton1Click) end)
+            if ok and conns then
+                for _, c in pairs(conns) do
+                    if pcall(function() c:Fire() end) then fired = true end
+                end
+            end
+        end
+        if not fired and firesignal then
+            pcall(function()
+                firesignal(btn.MouseButton1Click)
+                firesignal(btn.Activated)
+                fired = true
+            end)
+        end
+        if not fired then
+            pcall(function() btn:Activate() fired = true end)
+        end
+        return fired
+    end
+
     for _, btn in ipairs(gui:GetDescendants()) do
         if (btn:IsA("TextButton") or btn:IsA("ImageButton")) and isGuiElementVisible(btn) then
             local txt = btn.Text or ""
             local childText = btn:FindFirstChildOfClass("TextLabel")
             if childText and childText.Text ~= "" then txt = childText.Text end
             local lowerTxt = txt:lower()
-            if lowerTxt:find("turn in") or (lowerTxt:find("candy") and not lowerTxt:find("what do i do") and not lowerTxt:find("could you please")) then
-                pcall(function()
-                    if firesignal then firesignal(btn.MouseButton1Click) firesignal(btn.Activated)
-                    else btn.Activated:Fire() end
-                end)
-                return true
+            if lowerTxt:find("turn in")
+                or lowerTxt:find("сдать")
+                or lowerTxt:find("здати")
+                or ((lowerTxt:find("candy") or lowerTxt:find("конфет") or lowerTxt:find("цукер"))
+                    and not lowerTxt:find("what do i do")
+                    and not lowerTxt:find("could you please")
+                    and not lowerTxt:find("что мне делать")) then
+                return fireBtn(btn)
             end
         end
     end
+
+    -- Фолбек за позицією (Option2 — здача конфет у Джека, як у 1.txt)
+    local frame = gui:FindFirstChild("Frame")
+    local options = frame and frame:FindFirstChild("Options")
+    local opt2 = options and (options:FindFirstChild("Option2") or options:FindFirstChild("Option2", true))
+    if opt2 then
+        local optBtn = opt2:IsA("GuiButton") and opt2 or opt2:FindFirstChildWhichIsA("GuiButton", true)
+        if optBtn and isGuiElementVisible(optBtn) then
+            return fireBtn(optBtn)
+        end
+    end
+
     return false
 end
 
@@ -1942,8 +1980,10 @@ local function findJackDialogue()
     local gui = getDialogueGui()
     if not gui or isShutdown then return nil end
 
-    local isGuiEnabled = (gui:IsA("ScreenGui") and gui.Enabled) or gui.Visible
+    local isGuiEnabled = (gui:IsA("ScreenGui") and gui.Enabled) or (gui:IsA("GuiObject") and gui.Visible)
     if not isGuiEnabled then return nil end
+    local frame = gui:FindFirstChild("Frame")
+    if frame and frame:IsA("GuiObject") and not frame.Visible then return nil end
 
     local hasJack      = false
     local hasPoints    = false
@@ -1958,22 +1998,36 @@ local function findJackDialogue()
                 local txt   = desc.Text or ""
                 local lower = txt:lower()
 
-                if lower:find("jack") or lower:find("cauldron specter") then hasJack = true end
-                if lower:find("point") then
+                if lower:find("jack") or lower:find("cauldron specter")
+                    or lower:find("джек") or lower:find("призрак котла") or lower:find("привид котла") then
+                    hasJack = true
+                end
+                if lower:find("point") or lower:find("очк") or lower:find("бал") then
                     hasPoints = true
                     pointsElem = desc
                     if desc.Parent and desc.Parent:IsA("GuiObject") and desc.Parent.AbsoluteSize.Y > 40 then
                         dialogueBox = desc.Parent
                     end
                 end
-                if lower:find("click to continue") or (lower:find("continue") and not lower:find("option")) then
+                if lower:find("click to continue")
+                    or (lower:find("continue") and not lower:find("option"))
+                    or lower:find("нажмите")
+                    or lower:find("продолжить")
+                    or lower:find("продовжити") then
                     continueElem = desc
                 end
             end
         end
 
         if desc:IsA("GuiButton") and isGuiElementVisible(desc) then
-            anyButton = desc
+            local bName = (desc.Name or ""):lower()
+            local bText = (desc.Text or ""):lower()
+            if bName:find("skip") or bName:find("continue") or bName:find("next")
+                or bText:find("skip") or bText:find("continue") or bText:find("нажмите") or bText:find("продолжить") then
+                anyButton = desc
+            elseif not anyButton then
+                anyButton = desc
+            end
         end
 
         if not dialogueBox and desc:IsA("Frame") and isGuiElementVisible(desc) and desc.AbsoluteSize.Y > 60 then
@@ -1981,7 +2035,7 @@ local function findJackDialogue()
         end
     end
 
-    if (hasJack or hasPoints) and (pointsElem or continueElem or dialogueBox) then
+    if (hasJack or hasPoints or continueElem) and (pointsElem or continueElem or dialogueBox) then
         return {
             gui          = gui,
             hasJack      = hasJack,
@@ -1995,44 +2049,84 @@ local function findJackDialogue()
     return nil
 end
 
+local function sendSafeScreenTap(x, y)
+    if isShutdown then return end
+    x = math.max(2, math.floor(x))
+    y = math.max(2, math.floor(y))
+    pcall(function()
+        if VirtualInputManager then
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+            task.wait(0.03)
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        end
+    end)
+    -- Додатковий Touch-тап для мобільних клієнтів / Cloud Phone (Android)
+    pcall(function()
+        if VirtualInputManager and UserInputService.TouchEnabled then
+            VirtualInputManager:SendTouchEvent(1, Enum.UserInputState.Begin.Value, x, y)
+            task.wait(0.03)
+            VirtualInputManager:SendTouchEvent(1, Enum.UserInputState.End.Value, x, y)
+        end
+    end)
+end
+
 local function clickContinueButton(jackData)
     if not jackData or isShutdown then return end
 
     pcall(function()
+        -- 1. Якщо є кнопка Skip / Continue всередині DialogueGui — тиснемо напряму
         local targetBtn = (jackData.continueElem and jackData.continueElem:IsA("GuiButton") and jackData.continueElem)
             or (jackData.continueElem and jackData.continueElem.Parent and jackData.continueElem.Parent:IsA("GuiButton") and jackData.continueElem.Parent)
             or jackData.anyButton
 
         if targetBtn then
-            if firesignal then
-                firesignal(targetBtn.MouseButton1Click)
-                firesignal(targetBtn.Activated)
-            else
-                targetBtn.Activated:Fire()
+            local fired = false
+            if type(getconnections) == "function" then
+                local ok, conns = pcall(function() return getconnections(targetBtn.MouseButton1Click) end)
+                if ok and conns then
+                    for _, c in pairs(conns) do
+                        if pcall(function() c:Fire() end) then fired = true end
+                    end
+                end
+            end
+            if not fired and firesignal then
+                pcall(function()
+                    firesignal(targetBtn.MouseButton1Click)
+                    firesignal(targetBtn.Activated)
+                end)
+            elseif not fired then
+                pcall(function() targetBtn:Activate() end)
             end
         end
 
-        local targetBox = jackData.dialogueBox or (jackData.pointsElem and jackData.pointsElem.Parent) or jackData.pointsElem
-        if VirtualInputManager and targetBox and targetBox:IsA("GuiObject") and not isShutdown then
-            local absPos = targetBox.AbsolutePosition
-            local absSize = targetBox.AbsoluteSize
-            local clickX = absPos.X + absSize.X / 2
-            local clickY = absPos.Y + absSize.Y / 2
-
-            VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 0)
-            task.wait(0.08)
-            VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 0)
+        -- 2. Головний метод YBA (як у Methion 1.txt): клік/тап у ВІЛЬНУ точку екрана,
+        -- де НЕМАЄ кнопки DROP і немає вікна хабу (щоб gameProcessedEvent == false!)
+        local camera = workspace.CurrentCamera
+        if camera then
+            local vp = camera.ViewportSize
+            sendSafeScreenTap(vp.X - 10, 10)
+            task.wait(0.06)
+            if not findJackDialogue() then return end
+            -- Запасна вільна точка зліва внизу / справа вище кнопок HUD
+            sendSafeScreenTap(vp.X - 20, vp.Y * 0.35)
         end
 
-        if VirtualInputManager and jackData.continueElem and jackData.continueElem:IsA("GuiObject") and jackData.continueElem ~= targetBox and not isShutdown then
-            local absPos = jackData.continueElem.AbsolutePosition
-            local absSize = jackData.continueElem.AbsoluteSize
-            local clickX = absPos.X + absSize.X / 2
-            local clickY = absPos.Y + absSize.Y / 2
+        if not findJackDialogue() then return end
 
-            VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, true, game, 0)
-            task.wait(0.06)
-            VirtualInputManager:SendMouseButtonEvent(clickX, clickY, 0, false, game, 0)
+        -- 3. Клік у нижній правий кут діалогового вікна (в обхід кнопки DROP по центру + з урахуванням GuiInset)
+        local targetBox = jackData.dialogueBox or (jackData.pointsElem and jackData.pointsElem.Parent) or jackData.pointsElem
+        if targetBox and targetBox:IsA("GuiObject") and not isShutdown then
+            local inset = Vector2.new(0, 0)
+            pcall(function()
+                local gs = game:GetService("GuiService")
+                local tl = gs:GetGuiInset()
+                if tl then inset = tl end
+            end)
+            local absPos = targetBox.AbsolutePosition
+            local absSize = targetBox.AbsoluteSize
+            local clickX = absPos.X + math.max(10, absSize.X - 16) + inset.X
+            local clickY = absPos.Y + math.max(10, absSize.Y - 12) + inset.Y
+            sendSafeScreenTap(clickX, clickY)
         end
     end)
 end
@@ -2046,10 +2140,13 @@ local function submitAllCandies()
 
     local success = false
     pcall(function()
+        -- Знімаємо предмет з руки перед здачею, щоб синя кнопка DROP не перекривала діалог
+        forceUnequipAllTools()
+
         remote:FireServer("PromptTriggered", eventNPC)
 
         local optionFound   = false
-        local optionTimeout = tick() + 2.5
+        local optionTimeout = tick() + 3.0
         while tick() < optionTimeout and _G.AutoEventCandy and not isShutdown do
             if clickEventCandyOption() then optionFound = true break end
             task.wait(0.15)
@@ -2061,7 +2158,7 @@ local function submitAllCandies()
         local pointsTimeout = tick() + 4.0
         while tick() < pointsTimeout and _G.AutoEventCandy and not isShutdown do
             jackData = findJackDialogue()
-            if jackData and jackData.hasPoints then
+            if jackData and (jackData.hasPoints or jackData.continueElem) then
                 pointsFound = true
                 break
             end
@@ -2069,29 +2166,22 @@ local function submitAllCandies()
         end
         if not pointsFound or not jackData or isShutdown then return end
 
-        task.wait(0.35)
-        if isShutdown then return end
-        clickContinueButton(jackData)
-
-        local closeTimeout = tick() + 2.0
-        local isClosed     = false
-        while tick() < closeTimeout and not isShutdown do
-            task.wait(0.15)
-            if not findJackDialogue() then
-                isClosed = true
+        -- Чекаємо, щоб текст встиг з'явитися, і клікаємо в циклі до повного закриття діалогу
+        -- (1-й клік у YBA часто додруковує текст, 2-й/3-й закриває "- CLICK TO CONTINUE -")
+        task.wait(0.25)
+        local skipDeadline = tick() + 4.0
+        while tick() < skipDeadline and not isShutdown do
+            local currentJack = findJackDialogue()
+            if not currentJack then
+                success = true
                 break
             end
+            clickContinueButton(currentJack)
+            task.wait(0.25)
         end
 
-        if isClosed then
+        if not findJackDialogue() then
             success = true
-        else
-            local retryData = findJackDialogue()
-            if retryData and not isShutdown then
-                clickContinueButton(retryData)
-                task.wait(0.3)
-                if not findJackDialogue() then success = true end
-            end
         end
     end)
     return success
