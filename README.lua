@@ -574,7 +574,33 @@ local function anyItemSelected()
     return false
 end
 
+local CANDY_LIMIT = 45
+local CANDY_NAMES = {
+    ["Green Candy"]  = true,
+    ["Yellow Candy"] = true,
+    ["Blue Candy"]   = true,
+    ["Red Candy"]    = true,
+}
+
+local function isCandyInventoryFull()
+    local total = 0
+    local function countIn(container)
+        if not container then return end
+        for _, item in ipairs(container:GetChildren()) do
+            if item:IsA("Tool") and CANDY_NAMES[item.Name] then
+                total = total + 1
+            end
+        end
+    end
+    countIn(player:FindFirstChild("Backpack"))
+    countIn(player.Character)
+    return total >= CANDY_LIMIT
+end
+
 local function shouldFarmItem(itemName)
+    if CANDY_NAMES[itemName] and isCandyInventoryFull() then
+        return false
+    end
     if not anyItemSelected() then return true end
     return _G.SelectedItems[itemName] == true
 end
