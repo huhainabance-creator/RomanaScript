@@ -1720,12 +1720,47 @@ end
 local function buyLuckyArrow()
     local bought = false
     pcall(function()
+        local moneyBefore = getPlayerMoney()
+
+        -- 1. Новий метод YBA після обнови: ReplicatedStorage.Remotes.ItemShopRemote ("PurchaseItem", ...)
+        local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+        local itemShopRemote = remotesFolder and remotesFolder:FindFirstChild("ItemShopRemote")
+
+        local networkClient = nil
+        pcall(function()
+            local m = ReplicatedStorage:FindFirstChild("Modules")
+            local c = m and m:FindFirstChild("Client")
+            local core = c and c:FindFirstChild("Core")
+            local ncMod = core and core:FindFirstChild("NetworkClient")
+            if ncMod then networkClient = require(ncMod) end
+        end)
+
+        if itemShopRemote then
+            if networkClient and type(networkClient.Fire) == "function" then
+                pcall(function() networkClient:Fire("ItemShopRemote", "PurchaseItem", "1x Lucky Arrow") end)
+            else
+                itemShopRemote:FireServer("PurchaseItem", "1x Lucky Arrow")
+            end
+            bought = true
+
+            -- Якщо баланс не зменшився за 0.35с, пробуємо також формат таблиці { Item = "1x Lucky Arrow" }
+            if moneyBefore >= 75000 then
+                task.wait(0.35)
+                if not isShutdown and getPlayerMoney() >= moneyBefore then
+                    if networkClient and type(networkClient.Fire) == "function" then
+                        pcall(function() networkClient:Fire("ItemShopRemote", "PurchaseItem", { Item = "1x Lucky Arrow" }) end)
+                    else
+                        itemShopRemote:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
+                    end
+                end
+            end
+            return
+        end
+
+        -- 2. Запасний старий метод (для старих серверів)
         local char = player.Character or player.CharacterAdded:Wait()
         if not char then return end
-        local remote = char:FindFirstChild("RemoteEvent")
-        if not remote then
-            remote = char:WaitForChild("RemoteEvent", 2)
-        end
+        local remote = char:FindFirstChild("RemoteEvent") or char:WaitForChild("RemoteEvent", 2)
         if remote then
             remote:FireServer("PurchaseShopItem", { ItemName = "1x Lucky Arrow" })
             bought = true
@@ -3138,10 +3173,8 @@ autoBuyToggle = createToggle(shopPage, "Магазин", "Автокупівля
     if value then
         task.spawn(function()
             while _G.AutoBuy and not isShutdown do
-                local char   = player.Character
-                local remote = char and char:FindFirstChild("RemoteEvent")
-                if remote and not isShutdown then
-                    remote:FireServer("PurchaseShopItem", { ItemName = "1x Lucky Arrow" })
+                if not isShutdown then
+                    buyLuckyArrow()
                 end
                 local waitSec = 2.5 + math.random() * 1.5
                 local waited = 0
