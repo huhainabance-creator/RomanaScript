@@ -1727,16 +1727,64 @@ local function getPlayerMoney()
     return 0
 end
 
+local detectedShopFormat = nil
+
+local function countLuckyArrows()
+    local total = 0
+    local function countIn(container)
+        if not container then return end
+        for _, obj in ipairs(container:GetChildren()) do
+            if obj:IsA("Tool") and obj.Name == "Lucky Arrow" then
+                total = total + 1
+            end
+        end
+    end
+    countIn(player:FindFirstChild("Backpack"))
+    countIn(player.Character)
+    return total
+end
+
 local function buyLuckyArrow()
     local bought = false
     pcall(function()
-        -- 1. Новий метод YBA після обнови: напряму через ReplicatedStorage.Remotes.ItemShopRemote (підтверджено тестом)
+        -- 1. Новий метод YBA після обнови: ReplicatedStorage.Remotes.ItemShopRemote
         local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
         local itemShopRemote = remotesFolder and remotesFolder:FindFirstChild("ItemShopRemote")
         if itemShopRemote then
-            itemShopRemote:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
+            local before = countLuckyArrows()
+
+            if detectedShopFormat == "string" then
+                itemShopRemote:FireServer("PurchaseItem", "1x Lucky Arrow")
+                bought = true
+                return
+            elseif detectedShopFormat == "table" then
+                itemShopRemote:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
+                bought = true
+                return
+            end
+
+            -- Автовизначення формату з паузою (щоб не спрацьовував серверний rate-limit!)
             itemShopRemote:FireServer("PurchaseItem", "1x Lucky Arrow")
-            bought = true
+            for _ = 1, 8 do
+                task.wait(0.1)
+                if isShutdown then return end
+                if countLuckyArrows() > before then
+                    detectedShopFormat = "string"
+                    bought = true
+                    return
+                end
+            end
+
+            itemShopRemote:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
+            for _ = 1, 8 do
+                task.wait(0.1)
+                if isShutdown then return end
+                if countLuckyArrows() > before then
+                    detectedShopFormat = "table"
+                    bought = true
+                    return
+                end
+            end
             return
         end
 
