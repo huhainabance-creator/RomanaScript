@@ -1690,6 +1690,16 @@ local function getPlayerMoney()
             local val = parseMoneyValue(m.Value)
             if val > 0 then return val end
         end
+        local attrM = ps:GetAttribute("Money") or ps:GetAttribute("Cash")
+        if attrM then
+            local val = parseMoneyValue(attrM)
+            if val > 0 then return val end
+        end
+    end
+    local pAttr = player:GetAttribute("Money") or player:GetAttribute("Cash")
+    if pAttr then
+        local val = parseMoneyValue(pAttr)
+        if val > 0 then return val end
     end
     local ls = player:FindFirstChild("leaderstats")
     if ls then
@@ -1720,40 +1730,13 @@ end
 local function buyLuckyArrow()
     local bought = false
     pcall(function()
-        local moneyBefore = getPlayerMoney()
-
-        -- 1. Новий метод YBA після обнови: ReplicatedStorage.Remotes.ItemShopRemote ("PurchaseItem", ...)
+        -- 1. Новий метод YBA після обнови: напряму через ReplicatedStorage.Remotes.ItemShopRemote (підтверджено тестом)
         local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
         local itemShopRemote = remotesFolder and remotesFolder:FindFirstChild("ItemShopRemote")
-
-        local networkClient = nil
-        pcall(function()
-            local m = ReplicatedStorage:FindFirstChild("Modules")
-            local c = m and m:FindFirstChild("Client")
-            local core = c and c:FindFirstChild("Core")
-            local ncMod = core and core:FindFirstChild("NetworkClient")
-            if ncMod then networkClient = require(ncMod) end
-        end)
-
         if itemShopRemote then
-            if networkClient and type(networkClient.Fire) == "function" then
-                pcall(function() networkClient:Fire("ItemShopRemote", "PurchaseItem", "1x Lucky Arrow") end)
-            else
-                itemShopRemote:FireServer("PurchaseItem", "1x Lucky Arrow")
-            end
+            itemShopRemote:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
+            itemShopRemote:FireServer("PurchaseItem", "1x Lucky Arrow")
             bought = true
-
-            -- Якщо баланс не зменшився за 0.35с, пробуємо також формат таблиці { Item = "1x Lucky Arrow" }
-            if moneyBefore >= 75000 then
-                task.wait(0.35)
-                if not isShutdown and getPlayerMoney() >= moneyBefore then
-                    if networkClient and type(networkClient.Fire) == "function" then
-                        pcall(function() networkClient:Fire("ItemShopRemote", "PurchaseItem", { Item = "1x Lucky Arrow" }) end)
-                    else
-                        itemShopRemote:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
-                    end
-                end
-            end
             return
         end
 
@@ -3432,8 +3415,7 @@ local function runSteppedAutoLoad()
             control = autoBuyToggle,
             label = "Автокупівля",
             activate = function(val)
-                _G.AutoBuy = (val == true)
-                if autoBuyToggle then autoBuyToggle:Set(_G.AutoBuy, false) end
+                if autoBuyToggle then autoBuyToggle:Set((val == true), true) end
             end,
         },
         {
