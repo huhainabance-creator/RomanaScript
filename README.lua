@@ -1683,34 +1683,31 @@ local function parseMoneyValue(val)
 end
 
 local function getPlayerMoney()
-    local ps = player:FindFirstChild("PlayerStats")
-    if ps then
-        local m = ps:FindFirstChild("Money")
-        if m then
-            local val = parseMoneyValue(m.Value)
-            if val > 0 then return val end
-        end
-        local attrM = ps:GetAttribute("Money") or ps:GetAttribute("Cash")
-        if attrM then
-            local val = parseMoneyValue(attrM)
-            if val > 0 then return val end
-        end
-    end
-    local pAttr = player:GetAttribute("Money") or player:GetAttribute("Cash")
-    if pAttr then
-        local val = parseMoneyValue(pAttr)
-        if val > 0 then return val end
-    end
-    local ls = player:FindFirstChild("leaderstats")
-    if ls then
-        local m = ls:FindFirstChild("Money") or ls:FindFirstChild("Cash")
-        if m then
-            local val = parseMoneyValue(m.Value)
-            if val > 0 then return val end
-        end
-    end
     local pgui = player:FindFirstChild("PlayerGui")
     if pgui then
+        -- 1. Новий живий баланс YBA (CurrencyGui — оновлюється в реальному часі через ReplicaClient!)
+        local curGui = pgui:FindFirstChild("CurrencyGui")
+        local curContainer = curGui and curGui:FindFirstChild("CurrencyContainer")
+        local curMoney = curContainer and curContainer:FindFirstChild("Money")
+        local curContents = curMoney and curMoney:FindFirstChild("Contents")
+        local curText = curContents and curContents:FindFirstChild("Text")
+        if curText and curText:IsA("TextLabel") and curText.Text ~= "" then
+            return parseMoneyValue(curText.Text)
+        end
+
+        -- 2. Запасний новий живий баланс (ShopGui)
+        local shopGui = pgui:FindFirstChild("ShopGui")
+        local win = shopGui and shopGui:FindFirstChild("Window")
+        local frame = win and win:FindFirstChild("Frame")
+        local balances = frame and frame:FindFirstChild("Balances")
+        local sMoney = balances and balances:FindFirstChild("Money")
+        local sContents = sMoney and sMoney:FindFirstChild("Contents")
+        local sText = sContents and sContents:FindFirstChild("Text")
+        if sText and sText:IsA("TextLabel") and sText.Text ~= "" then
+            return parseMoneyValue(sText.Text)
+        end
+
+        -- 3. Старий HUD (на випадок старого сервера)
         local hud = pgui:FindFirstChild("HUD")
         if hud then
             local main = hud:FindFirstChild("Main")
@@ -1722,6 +1719,22 @@ local function getPlayerMoney()
                     if val > 0 then return val end
                 end
             end
+        end
+    end
+
+    -- 4. Старий фолбек (тільки якщо нових CurrencyGui/ShopGui немає)
+    local ps = player:FindFirstChild("PlayerStats")
+    if ps then
+        local m = ps:FindFirstChild("Money")
+        if m then
+            return parseMoneyValue(m.Value)
+        end
+    end
+    local ls = player:FindFirstChild("leaderstats")
+    if ls then
+        local m = ls:FindFirstChild("Money") or ls:FindFirstChild("Cash")
+        if m then
+            return parseMoneyValue(m.Value)
         end
     end
     return 0
